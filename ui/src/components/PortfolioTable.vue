@@ -250,6 +250,8 @@ const expandedRows = reactive<Record<string, boolean>>({});
 const autoRefreshActive = ref(false);
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 const AUTO_REFRESH_INTERVAL = 300_000; // 5 minutes
+let fetchSeq = 0;
+let portfolioController: AbortController | null = null;
 
 // ─── Column Definitions ────────────────────────────────────────────────────
 
@@ -349,17 +351,26 @@ function isInPortfolio(row: PortfolioRow): boolean {
 // ─── Data Fetching ─────────────────────────────────────────────────────────
 
 async function fetchPortfolio(): Promise<void> {
+    const seq = ++fetchSeq;
+    portfolioController?.abort();
+    const controller = new AbortController();
+    portfolioController = controller;
     loading.value = true;
     try {
-        const res = await apiFetch('portfolio');
-        if (res.status === 401) return;
+        const res = await apiFetch('portfolio', { signal: controller.signal });
+        if (res.status === 401 || seq !== fetchSeq) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        portfolio.value = (await res.json()) as PortfolioRow[];
+        const data = (await res.json()) as PortfolioRow[];
+        if (seq !== fetchSeq) return;
+        portfolio.value = data;
         emit('portfolio-loaded');
     } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
         console.error('Failed to load portfolio:', err);
     } finally {
-        loading.value = false;
+        if (seq === fetchSeq) {
+            loading.value = false;
+        }
     }
 }
 
@@ -568,6 +579,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    portfolioController?.abort();
     if (autoRefreshTimer) clearInterval(autoRefreshTimer);
     if (resizeObserver) resizeObserver.disconnect();
     if (scrollFrame) cancelAnimationFrame(scrollFrame);

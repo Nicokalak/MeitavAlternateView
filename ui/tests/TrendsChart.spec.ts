@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import App from '../src/App.vue';
+import PortfolioTable from '../src/components/PortfolioTable.vue';
 import TrendsChart from '../src/components/TrendsChart.vue';
 import { unauthorized } from '../src/js/api';
 
@@ -101,5 +102,130 @@ describe('TrendsChart fetch ordering', () => {
     expect(callOrder.filter((u) => u === 'trends')).toHaveLength(1);
     expect(callOrder.indexOf('portfolio')).toBeLessThan(callOrder.indexOf('marketState'));
     expect(callOrder.indexOf('marketState')).toBeLessThan(callOrder.indexOf('trends'));
+  });
+
+  it('ignores stale out-of-order portfolio responses and aborts superseded requests', async () => {
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<(value: Response) => void> = [];
+
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === 'portfolio') {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      if (url === 'marketState') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => mockMarketState,
+        } as Response);
+      }
+      if (url === 'trends') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => mockTrends,
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      } as Response);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    wrapper = mount(App);
+    await flushPromises();
+
+    // Trigger a second portfolio refresh (e.g. auto-refresh or watchlist save) before the first resolves
+    const tableVm = wrapper.findComponent(PortfolioTable).vm as unknown as {
+      fetchPortfolio: () => Promise<void>;
+    };
+    const secondFetch = tableVm.fetchPortfolio();
+    await flushPromises();
+
+    expect(resolvers).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Resolve the newer request first
+    resolvers[1]({
+      ok: true,
+      status: 200,
+      json: async () => [],
+    } as Response);
+    await flushPromises();
+
+    // Resolve the stale first request afterwards (e.g. if fetch didn't reject on abort)
+    resolvers[0]({
+      ok: true,
+      status: 200,
+      json: async () => [],
+    } as Response);
+    await flushPromises();
+
+    await Promise.all([secondFetch]);
+    await flushPromises();
+
+    // marketState should only have been triggered once (by the newer portfolio load)
+    const marketStateCalls = fetchMock.mock.calls.filter(([u]) => u === 'marketState');
+    expect(marketStateCalls).toHaveLength(1);
+  });
+
+  it('ignores stale out-of-order marketState responses', async () => {
+    const marketResolvers: Array<(value: Response) => void> = [];
+    const signals: AbortSignal[] = [];
+
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === 'marketState') {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          marketResolvers.push(resolve);
+        });
+      }
+      if (url === 'trends') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => mockTrends,
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      } as Response);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    wrapper = mount(TrendsChart);
+    const vm = wrapper.vm as unknown as { fetchMarketState: () => Promise<void> };
+
+    const p1 = vm.fetchMarketState();
+    const p2 = vm.fetchMarketState();
+
+    expect(marketResolvers).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Resolve newer request with REGULAR, then stale request with PRE
+    marketResolvers[1]({
+      ok: true,
+      status: 200,
+      json: async () => ({ ...mockMarketState, marketState: 'REGULAR' }),
+    } as Response);
+    marketResolvers[0]({
+      ok: true,
+      status: 200,
+      json: async () => ({ ...mockMarketState, marketState: 'PRE' }),
+    } as Response);
+
+    await Promise.all([p1, p2]);
+    await flushPromises();
+
+    expect(wrapper.find('#market_status').text()).toContain('Regular market');
   });
 });

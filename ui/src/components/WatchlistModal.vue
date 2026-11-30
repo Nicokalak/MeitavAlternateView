@@ -106,6 +106,8 @@ const modalEl = ref<HTMLElement | null>(null);
 let hasChanged = false;
 let successTimer: ReturnType<typeof setTimeout> | null = null;
 let errorTimer: ReturnType<typeof setTimeout> | null = null;
+let loadSeq = 0;
+let loadController: AbortController | null = null;
 
 function makeKey(): number {
     return ++_keyCounter;
@@ -120,10 +122,16 @@ function removeItem(index: number): void {
 }
 
 async function loadWatchlist(): Promise<void> {
+    const seq = ++loadSeq;
+    loadController?.abort();
+    const controller = new AbortController();
+    loadController = controller;
     try {
-        const res = await apiFetch('watchList');
+        const res = await apiFetch('watchList', { signal: controller.signal });
+        if (res.status === 401 || seq !== loadSeq) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as Array<Partial<WatchlistPayload> & { qty?: number }> | null;
+        if (seq !== loadSeq) return;
         items.value = (data || []).map((item): WatchlistEntry => {
             const rawQty = item.quantity ?? item.qty;
             const rawCost = item.cost;
@@ -135,6 +143,7 @@ async function loadWatchlist(): Promise<void> {
             };
         });
     } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
         console.error('Failed to load watchlist:', err);
     }
 }
@@ -204,6 +213,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    loadController?.abort();
     if (modalEl.value) {
         modalEl.value.removeEventListener('show.bs.modal', onModalShow);
         modalEl.value.removeEventListener('hide.bs.modal', onModalHide);

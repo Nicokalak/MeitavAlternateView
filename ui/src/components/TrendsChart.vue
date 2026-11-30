@@ -132,6 +132,10 @@ const trendsObj: Record<keyof TrendsResponse, TrendSeries> = {
 };
 
 let chart: Chart<'line', TrendSeries> | null = null;
+let marketStateSeq = 0;
+let marketStateController: AbortController | null = null;
+let trendsSeq = 0;
+let trendsController: AbortController | null = null;
 
 function round(value: number): number {
     return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -167,30 +171,54 @@ function applyMarketState(trendObj: MarketState): void {
 }
 
 /** Fetch /trends and push new data points into the chart. */
-async function fetchTrends(): Promise<void> {
+async function fetchTrends(signal?: AbortSignal): Promise<void> {
     if (!chart) return;
+    const seq = ++trendsSeq;
+    trendsController?.abort();
+    let effectiveSignal = signal;
+    if (!effectiveSignal) {
+        const controller = new AbortController();
+        trendsController = controller;
+        effectiveSignal = controller.signal;
+    } else {
+        trendsController = null;
+    }
     try {
-        const res = await apiFetch('trends');
+        const res = await apiFetch('trends', { signal: effectiveSignal });
+        if (res.status === 401 || seq !== trendsSeq || !chart) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const trends = (await res.json()) as TrendsResponse;
+        if (seq !== trendsSeq || !chart) return;
         for (const key of Object.keys(trendsObj) as Array<keyof TrendsResponse>) {
+            for (const k of Object.keys(trendsObj[key])) {
+                delete trendsObj[key][k];
+            }
             Object.assign(trendsObj[key], trends[key]);
         }
         chart.update();
     } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
         console.error('Failed to load trends:', err);
     }
 }
 
 /** Fetch /marketState then update trends. */
 async function fetchMarketState(): Promise<void> {
+    const seq = ++marketStateSeq;
+    marketStateController?.abort();
+    trendsController?.abort();
+    const controller = new AbortController();
+    marketStateController = controller;
     try {
-        const res = await apiFetch('marketState');
+        const res = await apiFetch('marketState', { signal: controller.signal });
+        if (res.status === 401 || seq !== marketStateSeq) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as MarketState;
+        if (seq !== marketStateSeq) return;
         applyMarketState(data);
-        await fetchTrends();
+        await fetchTrends(controller.signal);
     } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
         console.error('Failed to load market state:', err);
     }
 }
@@ -284,6 +312,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    marketStateController?.abort();
+    trendsController?.abort();
     if (chart) {
         chart.destroy();
         chart = null;
