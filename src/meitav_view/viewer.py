@@ -4,6 +4,9 @@ import json
 import logging
 import os
 import sys
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
@@ -16,16 +19,48 @@ from meitav_view.utils.trends_persist import TrendPersist
 from meitav_view.utils.yahoo_requestor import YahooRequestor
 
 
+@dataclass
+class PortfolioSnapshot:
+    """A single portfolio load together with the market state derived from it."""
+
+    id: int
+    stocks: list[Stock]
+    market_state: dict[str, Any] | None = field(default=None, repr=False)
+
+
 class MeitavViewer:
     PORTFOLIO_URL_FILE = "MEITAV_PORTFOLIO_URL_FILE"
+    MAX_SNAPSHOTS = 16
 
     def __init__(self) -> None:
         self.logger = logging.getLogger(MeitavViewer.__name__)
         self.config = Config()
         self.trends_persist = TrendPersist(self.config).load()
         self.url = self._get_url()
-        self._stocks: list[Stock] = []
+        self._snapshot_lock = threading.Lock()
+        self._snapshot_seq = 0
+        self._snapshots: OrderedDict[int, PortfolioSnapshot] = OrderedDict()
+        self._latest = PortfolioSnapshot(id=0, stocks=[])
         self.yahoo_requestor = YahooRequestor()
+
+    @property
+    def _stocks(self) -> list[Stock]:
+        return self._latest.stocks
+
+    @_stocks.setter
+    def _stocks(self, stocks: list[Stock]) -> None:
+        self._publish(stocks)
+
+    def _publish(self, stocks: list[Stock]) -> PortfolioSnapshot:
+        """Register a freshly loaded portfolio as the latest snapshot."""
+        with self._snapshot_lock:
+            self._snapshot_seq += 1
+            snapshot = PortfolioSnapshot(id=self._snapshot_seq, stocks=stocks)
+            self._snapshots[snapshot.id] = snapshot
+            while len(self._snapshots) > self.MAX_SNAPSHOTS:
+                self._snapshots.popitem(last=False)
+            self._latest = snapshot
+            return snapshot
 
     def _get_url(self) -> str:
         if self.PORTFOLIO_URL_FILE in os.environ:
@@ -116,6 +151,10 @@ class MeitavViewer:
 
     def enrich_portfolio(self) -> list[Stock]:
         """Enrich the portfolio with the api data"""
+        return self.refresh_portfolio().stocks
+
+    def refresh_portfolio(self) -> PortfolioSnapshot:
+        """Load and enrich the portfolio, publishing it as the latest snapshot."""
         portfolio: list[Stock] = self.get_portfolio_data()
         watchlist_items = self.get_watchlist_items()
         self.logger.debug(f"watch list is {[item.symbol for item in watchlist_items]}")
@@ -175,8 +214,7 @@ class MeitavViewer:
             else:
                 self.logger.warning(f"could not find watchlist entry for {watch_item.symbol}")
 
-        self._stocks = portfolio
-        return self._stocks
+        return self._publish(portfolio)
 
     @staticmethod
     def _get_market_state_key(market_state: str = "post") -> str:
@@ -192,8 +230,19 @@ class MeitavViewer:
         )
         return self._get_market_state_key(market_state)
 
-    def get_market_state(self) -> dict[str, Any]:
-        stocks = self._stocks
+    def get_market_state(self, snapshot_id: int | None = None) -> dict[str, Any]:
+        """Market state for the given portfolio snapshot (latest if unknown or omitted).
+
+        It is computed, and its trend point recorded, once per snapshot so the stats
+        and the trends chart always match the portfolio table they were requested for.
+        """
+        with self._snapshot_lock:
+            snapshot = self._snapshots.get(snapshot_id, self._latest) if snapshot_id else self._latest
+            if snapshot.market_state is None:
+                snapshot.market_state = self._compute_market_state(snapshot.stocks)
+            return dict(snapshot.market_state)
+
+    def _compute_market_state(self, stocks: list[Stock]) -> dict[str, Any]:
         if len(stocks) == 0:
             raise RuntimeError("no stocks found")
 

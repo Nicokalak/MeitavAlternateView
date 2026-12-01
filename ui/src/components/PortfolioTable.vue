@@ -215,7 +215,9 @@ import { apiFetch } from '../js/api';
  * associated jQuery code (app.js, table.js, window.* formatters).
  */
 
-const emit = defineEmits<{ 'portfolio-loaded': [] }>();
+/** Emitted after each successful load with the server snapshot id the rows belong to. */
+const emit = defineEmits<{ 'portfolio-loaded': [snapshotId: string | null] }>();
+const PORTFOLIO_SNAPSHOT_HEADER = 'X-Portfolio-Snapshot';
 
 // ─── State ─────────────────────────────────────────────────────────────────
 
@@ -363,7 +365,7 @@ async function fetchPortfolio(): Promise<void> {
         const data = (await res.json()) as PortfolioRow[];
         if (seq !== fetchSeq) return;
         portfolio.value = data;
-        emit('portfolio-loaded');
+        emit('portfolio-loaded', res.headers?.get(PORTFOLIO_SNAPSHOT_HEADER) ?? null);
     } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
         console.error('Failed to load portfolio:', err);

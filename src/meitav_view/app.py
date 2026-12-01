@@ -28,6 +28,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 REVALIDATE_CACHE_CONTROL = "no-cache"
+PORTFOLIO_SNAPSHOT_HEADER = "X-Portfolio-Snapshot"
 
 
 class FingerprintedStaticFiles(StaticFiles):
@@ -96,9 +97,12 @@ def get_trends(_auth: str | None = Depends(require_authentication)) -> dict[str,
 
 
 @app.get("/marketState")
-def get_market_state(_auth: str | None = Depends(require_authentication)) -> dict[str, Any]:
+def get_market_state(
+    snapshot: int | None = None,
+    _auth: str | None = Depends(require_authentication),
+) -> dict[str, Any]:
     try:
-        return viewer.get_market_state()
+        return viewer.get_market_state(snapshot)
     except RuntimeError as err:
         logger.exception("Error getting market state.")
         raise HTTPException(
@@ -110,6 +114,7 @@ def get_market_state(_auth: str | None = Depends(require_authentication)) -> dic
 @app.get("/portfolio")
 def get_enriched_portfolio(
     request: Request,
+    response: Response,
     _auth: str | None = Depends(require_authentication),
 ) -> list[Stock]:
     logger.info(
@@ -126,13 +131,15 @@ def get_enriched_portfolio(
     )
 
     try:
-        return viewer.enrich_portfolio()
+        snapshot = viewer.refresh_portfolio()
     except ConnectionError as err:
         logger.exception("Connection error while getting enriched portfolio")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Connection error",
         ) from err
+    response.headers[PORTFOLIO_SNAPSHOT_HEADER] = str(snapshot.id)
+    return snapshot.stocks
 
 
 @app.get("/ticker/{name}")

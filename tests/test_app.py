@@ -3,8 +3,9 @@ from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
-from meitav_view.app import app
+from meitav_view.app import PORTFOLIO_SNAPSHOT_HEADER, app
 from meitav_view.model.watchlist import WatchlistItem
+from meitav_view.viewer import PortfolioSnapshot
 
 
 class MeitavViewTestCase(unittest.TestCase):
@@ -84,6 +85,14 @@ class MeitavViewTestCase(unittest.TestCase):
         response = self.client.get("/marketState", headers={"X-Email": "allowed@example.com"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), mock_viewer.get_market_state.return_value)
+        mock_viewer.get_market_state.assert_called_once_with(None)
+
+    @patch("meitav_view.app.viewer")
+    def test_marketstate_endpoint_passes_snapshot(self, mock_viewer: MagicMock) -> None:
+        mock_viewer.get_market_state.return_value = {"market": "open"}
+        response = self.client.get("/marketState?snapshot=7", headers={"X-Email": "allowed@example.com"})
+        self.assertEqual(response.status_code, 200)
+        mock_viewer.get_market_state.assert_called_once_with(7)
 
     @patch("meitav_view.app.viewer")
     def test_marketstate_endpoint_with_runtime_error(self, mock_viewer: MagicMock) -> None:
@@ -93,14 +102,15 @@ class MeitavViewTestCase(unittest.TestCase):
 
     @patch("meitav_view.app.viewer")
     def test_portfolio_endpoint_with_mock(self, mock_viewer: MagicMock) -> None:
-        mock_viewer.enrich_portfolio.return_value = []
+        mock_viewer.refresh_portfolio.return_value = PortfolioSnapshot(id=3, stocks=[])
         response = self.client.get("/portfolio", headers={"X-Email": "allowed@example.com"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
+        self.assertEqual(response.headers[PORTFOLIO_SNAPSHOT_HEADER], "3")
 
     @patch("meitav_view.app.viewer")
     def test_portfolio_endpoint_with_connection_error(self, mock_viewer: MagicMock) -> None:
-        mock_viewer.enrich_portfolio.side_effect = ConnectionError("conn error")
+        mock_viewer.refresh_portfolio.side_effect = ConnectionError("conn error")
         response = self.client.get("/portfolio", headers={"X-Email": "allowed@example.com"})
         self.assertEqual(response.status_code, 500)
 

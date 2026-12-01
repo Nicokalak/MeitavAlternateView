@@ -130,6 +130,45 @@ class TestMeitavViewer(unittest.TestCase):
         # Top gainer (%) keeps % including watchlist
         self.assertEqual(result["top-gainer%"], watchlist_stock)
 
+    @staticmethod
+    def _make_stock(symbol: str, change: float) -> MagicMock:
+        stock = MagicMock(spec=Stock)
+        stock.symbol = symbol
+        stock.type = "E"
+        stock.quantity = 1
+        stock.gain = change
+        stock.api_data = {"marketState": "REGULAR", "regularMarketChange": change}
+        return stock
+
+    def test_market_state_is_computed_once_per_snapshot(self) -> None:
+        self.viewer._stocks = [self._make_stock("AAPL", 1.0)]
+        first = self.viewer.get_market_state()
+        second = self.viewer.get_market_state()
+        self.assertEqual(first, second)
+        self.viewer.trends_persist.add_trend.assert_called_once()
+
+    def test_market_state_follows_requested_snapshot(self) -> None:
+        self.viewer.get_portfolio_data = MagicMock(  # type: ignore[assignment]
+            side_effect=[[self._make_stock("OLD", 1.0)], [self._make_stock("NEW", 2.0)]]
+        )
+        self.viewer.get_watchlist_items = MagicMock(return_value=[])  # type: ignore[assignment]
+        self.viewer.yahoo_requestor.request.return_value = []
+        old = self.viewer.refresh_portfolio()
+        new = self.viewer.refresh_portfolio()
+        self.assertGreater(new.id, old.id)
+
+        self.assertEqual(self.viewer.get_market_state(old.id)["top-gainer"].symbol, "OLD")
+        self.assertEqual(self.viewer.get_market_state(new.id)["top-gainer"].symbol, "NEW")
+        self.assertEqual(self.viewer.get_market_state()["top-gainer"].symbol, "NEW")
+        self.assertEqual(self.viewer.get_market_state(9999)["top-gainer"].symbol, "NEW")
+        self.assertEqual(self.viewer.trends_persist.add_trend.call_count, 2)
+
+    def test_old_snapshots_are_evicted(self) -> None:
+        for i in range(MeitavViewer.MAX_SNAPSHOTS + 5):
+            self.viewer._stocks = [self._make_stock(f"S{i}", 1.0)]
+        self.assertEqual(len(self.viewer._snapshots), MeitavViewer.MAX_SNAPSHOTS)
+        self.assertEqual(self.viewer._stocks[0].symbol, f"S{MeitavViewer.MAX_SNAPSHOTS + 4}")
+
     def test_get_watchlist_items_mixed_formats(self) -> None:
         self.viewer.config.get.return_value = [
             "AAPL",

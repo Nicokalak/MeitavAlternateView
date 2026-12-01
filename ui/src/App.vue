@@ -27,8 +27,8 @@ import { unauthorized } from './js/api';
 const trendsChart = ref<InstanceType<typeof TrendsChart> | null>(null);
 const portfolioTable = ref<InstanceType<typeof PortfolioTable> | null>(null);
 
-function onPortfolioLoaded(): void {
-    void trendsChart.value?.fetchMarketState();
+function onPortfolioLoaded(snapshotId: string | null): void {
+    void trendsChart.value?.fetchMarketState(snapshotId);
 }
 
 function onWatchlistSaved(): void {

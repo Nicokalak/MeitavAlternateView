@@ -202,15 +202,16 @@ async function fetchTrends(signal?: AbortSignal): Promise<void> {
     }
 }
 
-/** Fetch /marketState then update trends. */
-async function fetchMarketState(): Promise<void> {
+/** Fetch /marketState for the given portfolio snapshot, then update trends. */
+async function fetchMarketState(snapshotId: string | null = null): Promise<void> {
     const seq = ++marketStateSeq;
     marketStateController?.abort();
     trendsController?.abort();
     const controller = new AbortController();
     marketStateController = controller;
+    const url = snapshotId ? `marketState?snapshot=${encodeURIComponent(snapshotId)}` : 'marketState';
     try {
-        const res = await apiFetch('marketState', { signal: controller.signal });
+        const res = await apiFetch(url, { signal: controller.signal });
         if (res.status === 401 || seq !== marketStateSeq) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as MarketState;

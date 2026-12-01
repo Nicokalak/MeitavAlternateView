@@ -104,6 +104,36 @@ describe('TrendsChart fetch ordering', () => {
     expect(callOrder.indexOf('marketState')).toBeLessThan(callOrder.indexOf('trends'));
   });
 
+  it('requests marketState for the same snapshot the portfolio table was loaded from', async () => {
+    const callOrder: string[] = [];
+    const fetchMock = vi.fn((url: string) => {
+      callOrder.push(url);
+      if (url === 'portfolio') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'X-Portfolio-Snapshot': '42' }),
+          json: async () => [],
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => (url === 'trends' ? mockTrends : url === 'watchList' ? [] : mockMarketState),
+      } as Response);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    wrapper = mount(App);
+    await flushPromises();
+
+    expect(callOrder.filter((u) => u !== 'watchList')).toEqual([
+      'portfolio',
+      'marketState?snapshot=42',
+      'trends',
+    ]);
+  });
+
   it('ignores stale out-of-order portfolio responses and aborts superseded requests', async () => {
     const signals: AbortSignal[] = [];
     const resolvers: Array<(value: Response) => void> = [];
