@@ -18,11 +18,16 @@ meitav_view = "meitav_view.app:main"
 
 
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Tags are vMAJOR.MINOR; the version is MAJOR.MINOR.N, N = commits since the tag.
 [tool.hatch.version]
-source = "vcs"
+source = "code"
+path = "scripts/app_version.py"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "scripts/app_version.py" }, { git = { commit = true, tags = true } }]
 
 
 [tool.hatch.build.targets.wheel]

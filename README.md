@@ -71,7 +71,10 @@ The link is mounted into the container as a read-only secret file and read throu
 `MEITAV_PORTFOLIO_URL_FILE`; it is never placed in the environment. Optional non-secret
 settings (see `.env.example`) are picked up from a local `.env` if present.
 
-The image, wheel and UI all take their version from the git tag; `GET /version` returns it.
+The image, wheel and UI all take their version from git; `GET /version` returns it.
+Release tags are two-part, `vMAJOR.MINOR` (e.g. `v2.1`), and the app version is
+`MAJOR.MINOR.N`, where `N` is the number of commits since that tag
+(`python3 scripts/app_version.py` prints it; `APP_VERSION` overrides it).
 
 ## Quality checks
 run with uv

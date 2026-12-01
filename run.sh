@@ -30,7 +30,7 @@ if [[ -f .env ]]; then
   ENV_FILE=(--env-file .env)
 fi
 
-APP_VERSION="$(uvx --from setuptools-scm python -m setuptools_scm 2>/dev/null || echo 0.0.0+local)"
+APP_VERSION="$(python3 scripts/app_version.py 2>/dev/null || echo 0.0.0+local)"
 
 docker stop meitav-app 2>/dev/null || true
 docker build "${REBUILD[@]+"${REBUILD[@]}"}" \

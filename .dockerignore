@@ -3,6 +3,7 @@
 
 !pyproject.toml
 !uv.lock
+!scripts/app_version.py
 !src/**
 
 !ui/package.json
