@@ -37,8 +37,8 @@ repos:
         files: ^src/
         pass_filenames: false
 
-      - id: vue-tsc
-        name: vue-tsc
+      - id: tsc
+        name: tsc
         entry: npm --prefix ui run typecheck
         language: system
         files: ^ui/

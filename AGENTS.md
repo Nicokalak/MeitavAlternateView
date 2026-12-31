@@ -53,7 +53,7 @@ Vite writes the build directly into `src/meitav_view/static/` (`index.html`, `as
 
 Other UI commands (run from `ui/`):
 ```bash
-npm run typecheck   # vue-tsc --noEmit
+npm run typecheck   # tsc --noEmit
 npm test            # vitest run
 ```
 Python tests do not need a UI build.
