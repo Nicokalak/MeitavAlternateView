@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import DarkModeToggle from './components/DarkModeToggle.vue';
 import TrendsChart from './components/TrendsChart.vue';
 import PortfolioTable from './components/PortfolioTable.vue';
@@ -34,4 +34,24 @@ function onPortfolioLoaded(snapshotId: string | null): void {
 function onWatchlistSaved(): void {
     void portfolioTable.value?.fetchPortfolio();
 }
+
+const REFRESH_AFTER_HIDDEN_MS = 5 * 60 * 1000;
+let hiddenAt: number | null = null;
+
+/** Reloads data when the installed app returns to the foreground after being hidden for a while. */
+function onVisibilityChange(): void {
+    if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+    }
+    const wasHiddenLongEnough = hiddenAt !== null && Date.now() - hiddenAt >= REFRESH_AFTER_HIDDEN_MS;
+    hiddenAt = null;
+    const isInstalledApp = window.matchMedia('(display-mode: standalone)').matches;
+    if (isInstalledApp && wasHiddenLongEnough && !unauthorized.value) {
+        void portfolioTable.value?.fetchPortfolio();
+    }
+}
+
+onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange));
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisibilityChange));
 </script>
